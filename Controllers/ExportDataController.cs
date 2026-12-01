@@ -499,7 +499,7 @@ namespace roadwork_portal_service.Controllers
 
                             primary_need.triggering_first_name,
                             primary_need.triggering_last_name,
-                            primary_need.triggering_org_abbr,
+                            COALESCE(NULLIF(BTRIM(primary_need.triggering_org_abbr), ''), imported_orgs.imported_initiator) AS triggering_org_abbr,
 
                             involved.involved_orgs,
                             needs.needs_uuids,
@@ -560,6 +560,13 @@ namespace roadwork_portal_service.Controllers
                             AND an.is_primary = true
                             LIMIT 1
                         ) primary_need ON true
+                        LEFT JOIN LATERAL (
+                        SELECT MAX(o.abbreviation) FILTER (WHERE x.role = 'Initiator') AS imported_initiator,
+                               ARRAY_AGG(DISTINCT o.abbreviation ORDER BY o.abbreviation) FILTER (WHERE x.role = 'Participant') AS imported_participants
+                        FROM ""wtb_ssp_activity_organisations"" x
+                        JOIN ""wtb_ssp_organisationalunits"" o ON o.uuid = x.uuid_organisationalunit
+                        WHERE x.uuid_roadwork_activity = r.uuid AND x.source = 'Excel'
+                    ) imported_orgs ON true
 
                         LEFT JOIN LATERAL (
                             SELECT string_agg(x.abbreviation, ', ' ORDER BY x.abbreviation) AS involved_orgs
@@ -572,6 +579,8 @@ namespace roadwork_portal_service.Controllers
                                 WHERE an.uuid_roadwork_activity = r.uuid
                                 AND an.activityrelationtype = 'assignedneed'
                                 AND o.abbreviation IS NOT NULL
+                                UNION
+                                SELECT unnest(imported_orgs.imported_participants)
                             ) x
                         ) involved ON true
 

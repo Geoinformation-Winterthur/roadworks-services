@@ -9,6 +9,9 @@ public class RoadWorkActivityProperties
     public string? uuid { get; set; } = "";
     public string? name { get; set; } = "";
     public User? projectManager { get; set; } = new User();
+    public string importedInitiatorOrganisation { get; set; } = "";
+    public string[] importedParticipantOrganisations { get; set; } = Array.Empty<string>();
+    public string? realizationLeadName { get; set; } = "";
     public User? trafficAgent { get; set; } = new User(); // unused
     public string? description { get; set; } = "";
     public string? projectNo { get; set; } = "";

@@ -38,6 +38,7 @@ namespace roadwork_portal_service.Controllers
                 NpgsqlCommand selectComm = pgConn.CreateCommand();
                 selectComm.CommandText = @"SELECT r.uuid, r.name, r.is_minor_work,
                         r.projectmanager, pm.first_name AS pm_first_name, pm.last_name AS pm_last_name, r.traffic_agent,
+                        lead.realization_lead_name, imported_orgs.imported_initiator, imported_orgs.imported_participants,
                         ta.first_name AS ta_first_name, ta.last_name AS ta_last_name, description, created, last_modified, r.date_from, r.date_to,
                         r.costs, r.costs_type, r.status, r.in_internet,
                         r.billing_address1, r.billing_address2, r.investment_no, r.pdb_fid,
@@ -109,6 +110,22 @@ namespace roadwork_portal_service.Controllers
                         appr.esti_approval_required, appr.other_approval_required, appr.other_approval_details
                     FROM ""wtb_ssp_roadworkactivities"" r
                     LEFT JOIN ""wtb_ssp_users"" pm ON r.projectmanager = pm.uuid
+                    LEFT JOIN (
+                        SELECT ar.uuid_roadwork_activity,
+                            STRING_AGG(DISTINCT NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''),
+                                ' | ' ORDER BY NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), '')) AS realization_lead_name
+                        FROM ""wtb_ssp_activity_responsibilities"" ar
+                        LEFT JOIN ""wtb_ssp_users"" usr ON usr.uuid = ar.uuid_user
+                        WHERE ar.responsibility_type = 'ProjectLead'
+                        GROUP BY ar.uuid_roadwork_activity
+                    ) lead ON lead.uuid_roadwork_activity = r.uuid
+                    LEFT JOIN LATERAL (
+                        SELECT MAX(o.abbreviation) FILTER (WHERE x.role = 'Initiator') AS imported_initiator,
+                               ARRAY_AGG(DISTINCT o.abbreviation ORDER BY o.abbreviation) FILTER (WHERE x.role = 'Participant') AS imported_participants
+                        FROM ""wtb_ssp_activity_organisations"" x
+                        JOIN ""wtb_ssp_organisationalunits"" o ON o.uuid = x.uuid_organisationalunit
+                        WHERE x.uuid_roadwork_activity = r.uuid AND x.source = 'Excel'
+                    ) imported_orgs ON true
                     LEFT JOIN ""wtb_ssp_users"" ta ON r.traffic_agent = ta.uuid
                     LEFT JOIN ""wtb_ssp_users"" cm ON r.costs_last_modified_by = cm.uuid
                     LEFT JOIN ""wtb_ssp_roadwork_approvals"" appr ON r.uuid = appr.uuid_roadwork_activity";
@@ -175,6 +192,15 @@ namespace roadwork_portal_service.Controllers
                             ? ""
                             : reader.GetString(reader.GetOrdinal("pm_last_name"));
                         projectFeatureFromDb.properties.projectManager = projectManager;
+                        projectFeatureFromDb.properties.realizationLeadName = reader.IsDBNull(reader.GetOrdinal("realization_lead_name"))
+                            ? ""
+                            : reader.GetString(reader.GetOrdinal("realization_lead_name"));
+
+                        // Historical organisation links are display-only; do not use them for permissions.
+                        projectFeatureFromDb.properties.importedInitiatorOrganisation = reader.IsDBNull(reader.GetOrdinal("imported_initiator"))
+                            ? "" : reader.GetString(reader.GetOrdinal("imported_initiator"));
+                        projectFeatureFromDb.properties.importedParticipantOrganisations = reader.IsDBNull(reader.GetOrdinal("imported_participants"))
+                            ? Array.Empty<string>() : reader.GetFieldValue<string[]>(reader.GetOrdinal("imported_participants"));
 
                         User trafficAgent = new User();
                         trafficAgent.uuid = reader.IsDBNull(reader.GetOrdinal("traffic_agent"))
