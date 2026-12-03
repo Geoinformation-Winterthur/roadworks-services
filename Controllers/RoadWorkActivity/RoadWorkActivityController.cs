@@ -28,7 +28,7 @@ namespace roadwork_portal_service.Controllers
         [HttpGet]
         [Authorize(Roles = "view,orderer,trafficmanager,territorymanager,administrator")]
         public async Task<IEnumerable<RoadWorkActivityFeature>> GetActivities(string? uuid = "",
-            string? status = "", bool summary = false, bool? isMinorWork = null)
+            string? status = "", bool summary = false, bool? isMinorWork = null, bool analysis = false)
         {
             List<RoadWorkActivityFeature> projectsFromDb = new List<RoadWorkActivityFeature>();
             // get data of current user from database:
@@ -130,6 +130,26 @@ namespace roadwork_portal_service.Controllers
                     LEFT JOIN ""wtb_ssp_users"" cm ON r.costs_last_modified_by = cm.uuid
                     LEFT JOIN ""wtb_ssp_roadwork_approvals"" appr ON r.uuid = appr.uuid_roadwork_activity";
 
+                if (analysis)
+                {
+                    // Only extend the analysis list; ordinary requests retain their existing query.
+                    var extra = @", (SELECT ARRAY[m.name::text, BTRIM(CONCAT_WS(' ', gm.first_name, gm.last_name))] FROM ""wtb_ssp_managementareas"" m
+                            LEFT JOIN ""wtb_ssp_users"" gm ON m.manager = gm.uuid
+                            WHERE ST_Intersects(r.geom, m.geom)
+                              AND ST_Area(ST_Intersection(r.geom, m.geom)) > 0
+                            ORDER BY ST_Area(ST_Intersection(r.geom, m.geom)) DESC, m.uuid LIMIT 1) AS analysis_management_area";
+                    if (User.IsInRole("administrator") || User.IsInRole("territorymanager"))
+                        extra += @", (SELECT ARRAY_AGG(DISTINCT entry ORDER BY entry) FROM (
+                            SELECT NULLIF(CONCAT_WS(' / ', NULLIF(CASE WHEN ar.responsibility_type = 'ProjectLead' THEN 'Lead Realisierung' ELSE COALESCE(NULLIF(ar.phase::text, ''), 'Phasenverantwortung') END, ''),
+                                NULLIF(o.abbreviation, ''), NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')), '') AS entry
+                            FROM ""wtb_ssp_activity_responsibilities"" ar
+                            LEFT JOIN ""wtb_ssp_organisationalunits"" o ON o.uuid = ar.uuid_organisationalunit
+                            LEFT JOIN ""wtb_ssp_users"" u ON u.uuid = ar.uuid_user
+                            WHERE ar.uuid_roadwork_activity = r.uuid AND (o.uuid IS NOT NULL OR u.uuid IS NOT NULL)
+                        ) entries WHERE entry IS NOT NULL) AS analysis_responsibilities";
+                    selectComm.CommandText = selectComm.CommandText.Replace(@"FROM ""wtb_ssp_roadworkactivities"" r", extra + @" FROM ""wtb_ssp_roadworkactivities"" r");
+                }
+
                 if (!string.IsNullOrWhiteSpace(uuid))
                 {
                     uuid = uuid.Trim().ToLower();
@@ -172,6 +192,26 @@ namespace roadwork_portal_service.Controllers
                         projectFeatureFromDb = new RoadWorkActivityFeature();
                         projectFeatureFromDb.properties.approvals = RoadWorkApprovalsMapper.FromReader(reader);
                         projectFeatureFromDb.properties = RoadWorkActivityMapper.FromReader(reader, projectFeatureFromDb.properties);
+                        if (analysis)
+                        {
+                            projectFeatureFromDb.properties.analysisDataIncluded = true;
+                            var areaOrdinal = reader.GetOrdinal("analysis_management_area");
+                            if (!reader.IsDBNull(areaOrdinal))
+                            {
+                                var area = reader.GetFieldValue<string[]>(areaOrdinal);
+                                projectFeatureFromDb.properties.analysisManagementArea = area[0];
+                                projectFeatureFromDb.properties.analysisManagementManager = string.IsNullOrWhiteSpace(area[1]) ? null : area[1];
+                            }
+                            if (User.IsInRole("administrator") || User.IsInRole("territorymanager"))
+                            {
+                                projectFeatureFromDb.properties.analysisResponsibilities = reader.IsDBNull(reader.GetOrdinal("analysis_responsibilities")) ? Array.Empty<string>() : reader.GetFieldValue<string[]>(reader.GetOrdinal("analysis_responsibilities"));
+                                projectFeatureFromDb.properties.analysisResponsibilitiesStatus = "available";
+                            }
+                            else
+                            {
+                                projectFeatureFromDb.properties.analysisResponsibilitiesStatus = "forbidden";
+                            }
+                        }
 
                         projectFeatureFromDb.properties.uuid = reader.IsDBNull(reader.GetOrdinal("uuid"))
                             ? ""

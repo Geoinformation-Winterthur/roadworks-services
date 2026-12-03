@@ -36,7 +36,7 @@ namespace roadwork_portal_service.Controllers
                 string? areaManagerUuid, string? ordererUuid,
                 bool? onlyMyNeeds, string? status, DateTime? finishOptimumTo, 
                 string? intersectsActivityUuid,
-                bool summary = false, bool? isMinorWork = null)
+                bool summary = false, bool? isMinorWork = null, bool analysis = false)
         {
             List<RoadWorkNeedFeature> projectsFromDb = new List<RoadWorkNeedFeature>();
             try
@@ -84,6 +84,13 @@ namespace roadwork_portal_service.Controllers
                             appr.eri_approval_required, appr.pbg_approval_required, appr.ebg_approval_required,
                             appr.awel_approval_required, appr.esti_approval_required, appr.other_approval_required,
                             appr.other_approval_details";
+
+                    if (analysis)
+                        selectComm.CommandText += @", (SELECT ARRAY[m.name::text, BTRIM(CONCAT_WS(' ', gm.first_name, gm.last_name))] FROM ""wtb_ssp_managementareas"" m
+                            LEFT JOIN ""wtb_ssp_users"" gm ON m.manager = gm.uuid
+                            WHERE ST_Intersects(r.geom, m.geom)
+                              AND ST_Area(ST_Intersection(r.geom, m.geom)) > 0
+                            ORDER BY ST_Area(ST_Intersection(r.geom, m.geom)) DESC, m.uuid LIMIT 1) AS analysis_management_area";
 
                     if (uuids == "" && roadWorkActivityUuid != "")
                     {
@@ -213,6 +220,17 @@ namespace roadwork_portal_service.Controllers
                         {
                             needFeatureFromDb = new RoadWorkNeedFeature();
                             needFeatureFromDb.properties.approvals = RoadWorkApprovalsMapper.FromReader(reader);
+                        if (analysis)
+                        {
+                            needFeatureFromDb.properties.analysisDataIncluded = true;
+                            var areaOrdinal = reader.GetOrdinal("analysis_management_area");
+                            if (!reader.IsDBNull(areaOrdinal))
+                            {
+                                var area = reader.GetFieldValue<string[]>(areaOrdinal);
+                                needFeatureFromDb.properties.analysisManagementArea = area[0];
+                                needFeatureFromDb.properties.analysisManagementManager = string.IsNullOrWhiteSpace(area[1]) ? null : area[1];
+                            }
+                        }
                             needFeatureFromDb.properties.uuid =
                                     reader.IsDBNull(reader.GetOrdinal("uuid")) ?
                                         "" : reader.GetGuid(reader.GetOrdinal("uuid")).ToString();

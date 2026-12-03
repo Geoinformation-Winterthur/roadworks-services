@@ -11,6 +11,11 @@ public class RoadWorkActivityProperties
     public User? projectManager { get; set; } = new User();
     public string importedInitiatorOrganisation { get; set; } = "";
     public string[] importedParticipantOrganisations { get; set; } = Array.Empty<string>();
+    public string? analysisManagementArea { get; set; }
+    public string? analysisManagementManager { get; set; }
+    public bool? analysisDataIncluded { get; set; }
+    public string? analysisResponsibilitiesStatus { get; set; }
+    public string[]? analysisResponsibilities { get; set; }
     public string? realizationLeadName { get; set; } = "";
     public User? trafficAgent { get; set; } = new User(); // unused
     public string? description { get; set; } = "";

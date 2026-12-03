@@ -8,6 +8,9 @@ public class RoadWorkNeedProperties
 {
     public string uuid { get; set; } = "";
     public string name { get; set; } = "";
+    public string? analysisManagementArea { get; set; }
+    public string? analysisManagementManager { get; set; }
+    public bool? analysisDataIncluded { get; set; }
     public User orderer { get; set; } = new User();
     public RoadWorkApprovals approvals { get; set; } = new RoadWorkApprovals();
     public DateTime created { get; set; } = DateTime.MinValue;
