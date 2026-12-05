@@ -24,6 +24,7 @@ namespace roadwork_portal_service.Mappers
                     uuidRoadworkActivity = reader.GetGuidAsStringOrEmpty("uuid_roadwork_activity"),
                     uuidOrganisationalUnit = reader.GetGuidAsStringOrEmpty("uuid_organisationalunit"),
                     uuidUser = reader.GetGuidAsStringOrEmpty("uuid_user"),
+                    personName = reader.GetStringOrEmpty("person_name"),
                     responsibilityType = Enum.Parse<ResponsibilityType>(reader.GetStringOrEmpty("responsibility_type"), true),
                     phase = reader.GetStringOrEmpty("phase"),
                     sortOrder = reader.GetShortOrDefault("sort_order", 0),

@@ -130,7 +130,7 @@ namespace roadwork_portal_service.Controllers
                     "BV: Phase 5 OE;BV: Phase 5 PL;" +
                     "BV: Phase 51 OE;BV: Phase 51 PL;" +
                     "BV: Phase 52 OE;BV: Phase 52 PL;" +
-                    "BV: Phase 53 OE;BV: Phase 53 PL;\r\n"
+                    "BV: Phase 53 OE;BV: Phase 53 PL;BV: SKS-Historie;\r\n"
                 );
 
                 // 1) Export "needs" (wtb_ssp_roadworkneeds) - only those with status == "requirement"
@@ -318,7 +318,7 @@ namespace roadwork_portal_service.Controllers
                         AppendText(sb, reader, "other_approval_details");
 
                         // Activity-only flags and responsibilities are empty for a standalone need.
-                        AppendEmpty(sb, 25);
+                        AppendEmpty(sb, 26);
                         sb.Append("\r\n");
                     }
                 }
@@ -338,8 +338,8 @@ namespace roadwork_portal_service.Controllers
                                 CASE WHEN COUNT(*) = 1 THEN MAX(NULLIF(BTRIM(ou.abbreviation), ''))
                                      ELSE STRING_AGG(COALESCE(NULLIF(BTRIM(ou.abbreviation), ''), '—'), ' | '
                                          ORDER BY ar.sort_order NULLS LAST, ar.uuid) END AS oe,
-                                CASE WHEN COUNT(*) = 1 THEN MAX(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''))
-                                     ELSE STRING_AGG(COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''), '—'), ' | '
+                                CASE WHEN COUNT(*) = 1 THEN MAX(COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''), NULLIF(BTRIM(ar.person_name), '')))
+                                     ELSE STRING_AGG(COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''), NULLIF(BTRIM(ar.person_name), ''), '—'), ' | '
                                          ORDER BY ar.sort_order NULLS LAST, ar.uuid) END AS pl
                             FROM ""wtb_ssp_activity_responsibilities"" ar
                             LEFT JOIN ""wtb_ssp_organisationalunits"" ou ON ou.uuid = ar.uuid_organisationalunit
@@ -430,7 +430,7 @@ namespace roadwork_portal_service.Controllers
                             r.session_comment_1,
                             r.session_comment_2,
                             r.session_comment_3,
-                            r.sks_no,
+                            r.sks_no, r.sks_history::text AS sks_history,
                             r.aggloprogram_link,
                             r.aggloprogram_generation,
                             r.aggloprogram_measure_number,
@@ -871,6 +871,8 @@ namespace roadwork_portal_service.Controllers
                         AppendText(sb, reader, "phase_52_pl");
                         AppendText(sb, reader, "phase_53_oe");
                         AppendText(sb, reader, "phase_53_pl");
+                        var sksHistory = System.Text.Json.JsonSerializer.Deserialize<roadwork_portal_service.Model.SksHistoryEntry[]>(reader.GetString(reader.GetOrdinal("sks_history"))) ?? Array.Empty<roadwork_portal_service.Model.SksHistoryEntry>();
+                        AppendText(sb, string.Join(" | ", sksHistory.Select(entry => $"{entry.number}:{entry.date}")));
 
                         sb.Append("\r\n");
                     }

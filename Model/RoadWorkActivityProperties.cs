@@ -59,6 +59,9 @@ public class RoadWorkActivityProperties
     public DateTime? dateSksReal { get; set; } // Modul Sitzungen, gehnehmigt: "SKS"
     public DateTime? dateSksPlanned { get; set; } // Modul Sitzungen, terminiert: "SKS"
     public long? sksNo { get; set; }
+    public SksHistoryEntry[] sksHistory { get; set; } = Array.Empty<SksHistoryEntry>();
+    // Command-only field; history itself is always maintained by the server.
+    public DateTime? repeatSksDate { get; set; }
     public DateTime? dateKap { get; set; } // Modul Sitzungen, berechnet: "KAP"
     public DateTime? dateKapReal { get; set; } // Modul Sitzungen, gehnehmigt: "KAP"
     public DateTime? dateOks { get; set; } // OKS Berechnet

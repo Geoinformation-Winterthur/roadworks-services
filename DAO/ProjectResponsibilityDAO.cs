@@ -59,7 +59,7 @@ namespace roadwork_portal_service.DAO
         {
             NpgsqlCommand selectComm = pgConn.CreateCommand();
             selectComm.CommandText = @"SELECT
-                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, responsibility_type, phase, sort_order
+                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, person_name, responsibility_type, phase, sort_order
                         FROM wtb_ssp_activity_responsibilities
                         WHERE uuid = @uuid
                         ORDER BY sort_order";
@@ -134,7 +134,7 @@ namespace roadwork_portal_service.DAO
         {
             NpgsqlCommand selectComm = pgConn.CreateCommand();
             selectComm.CommandText = @"SELECT
-                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, responsibility_type, phase, sort_order
+                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, person_name, responsibility_type, phase, sort_order
                         FROM wtb_ssp_activity_responsibilities 
                         WHERE uuid_roadwork_activity = @uuid_roadwork_activity and responsibility_type like 'ProjectLead'";
 
@@ -152,7 +152,7 @@ namespace roadwork_portal_service.DAO
         {
             NpgsqlCommand selectComm = pgConn.CreateCommand();
             selectComm.CommandText = @"SELECT
-                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, responsibility_type, phase, sort_order
+                            uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, person_name, responsibility_type, phase, sort_order
                         FROM wtb_ssp_activity_responsibilities
                         WHERE uuid_roadwork_activity = @uuid_roadwork_activity and responsibility_type like 'PhaseLead'
                         ORDER BY sort_order";
@@ -200,15 +200,17 @@ namespace roadwork_portal_service.DAO
             var responsibility = activityResponsibility.properties;
             var command = new NpgsqlCommand(@"
                 INSERT INTO wtb_ssp_activity_responsibilities (
-                    uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, responsibility_type, phase, sort_order)
+                    uuid, uuid_roadwork_activity, uuid_organisationalunit, uuid_user, person_name, responsibility_type, phase, sort_order)
                 VALUES (
-                    @uuid, @uuid_roadwork_activity, @uuid_organisationalunit, @uuid_user, @responsibility_type, @phase, @sort_order);",
+                    @uuid, @uuid_roadwork_activity, @uuid_organisationalunit, @uuid_user, @person_name, @responsibility_type, @phase, @sort_order);",
                 connection);
 
             command.Parameters.AddWithValue("@uuid", new Guid(responsibility.uuid));
             command.Parameters.AddWithValue("@uuid_roadwork_activity", new Guid(responsibility.uuidRoadworkActivity));
             command.Parameters.AddWithValue("@uuid_organisationalunit", HelperFunctions.ToDbNullableGuid(responsibility.uuidOrganisationalUnit));
             command.Parameters.AddWithValue("@uuid_user", HelperFunctions.ToDbNullableGuid(responsibility.uuidUser));
+            command.Parameters.AddWithValue("@person_name", NpgsqlTypes.NpgsqlDbType.Text,
+                string.IsNullOrWhiteSpace(responsibility.personName) ? DBNull.Value : responsibility.personName);
             command.Parameters.AddWithValue("@responsibility_type", responsibility.responsibilityType.ToString());
             command.Parameters.AddWithValue("@phase", HelperFunctions.ToDbValue(responsibility.phase));
             command.Parameters.AddWithValue("@sort_order", HelperFunctions.ToDbValue(responsibility.sortOrder));
@@ -256,7 +258,8 @@ namespace roadwork_portal_service.DAO
             var command = new NpgsqlCommand(@"
                 UPDATE wtb_ssp_activity_responsibilities
                 SET
-                    uuid_organisationalunit = @uuid_organisationalunit, uuid_user = @uuid_user, phase = @phase, sort_order = @sort_order
+                    uuid_organisationalunit = @uuid_organisationalunit, uuid_user = @uuid_user,
+                    person_name = @person_name, phase = @phase, sort_order = @sort_order
                 WHERE
                     uuid = @uuid;",
                 connection);
@@ -264,6 +267,8 @@ namespace roadwork_portal_service.DAO
             command.Parameters.AddWithValue("@uuid", new Guid(responsibility.uuid));
             command.Parameters.AddWithValue("@uuid_organisationalunit", HelperFunctions.ToDbNullableGuid(responsibility.uuidOrganisationalUnit));
             command.Parameters.AddWithValue("@uuid_user", HelperFunctions.ToDbNullableGuid(responsibility.uuidUser));
+            command.Parameters.AddWithValue("@person_name", NpgsqlTypes.NpgsqlDbType.Text,
+                string.IsNullOrWhiteSpace(responsibility.personName) ? DBNull.Value : responsibility.personName);
             command.Parameters.AddWithValue("@phase", HelperFunctions.ToDbValue(responsibility.phase));
             command.Parameters.AddWithValue("@sort_order", HelperFunctions.ToDbValue(activityResponsibility.properties.sortOrder));
 

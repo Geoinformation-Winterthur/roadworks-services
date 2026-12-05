@@ -5,6 +5,7 @@ using NetTopologySuite.Geometries;
 using Npgsql;
 using roadwork_portal_service.Configuration;
 using roadwork_portal_service.Helper;
+using roadwork_portal_service.Extensions;
 using roadwork_portal_service.Mappers;
 using roadwork_portal_service.Model;
 
@@ -30,6 +31,8 @@ namespace roadwork_portal_service.Controllers
         public async Task<IEnumerable<RoadWorkActivityFeature>> GetActivities(string? uuid = "",
             string? status = "", bool summary = false, bool? isMinorWork = null, bool analysis = false)
         {
+            // Expose the running API build to distinguish rebuilt binaries from stale processes.
+            Response.Headers["X-WiKIS-API-Version"] = "14";
             List<RoadWorkActivityFeature> projectsFromDb = new List<RoadWorkActivityFeature>();
             // get data of current user from database:
             using (NpgsqlConnection pgConn = new NpgsqlConnection(AppConfig.connectionString))
@@ -101,7 +104,7 @@ namespace roadwork_portal_service.Controllers
                         r.road_condition, r.road_condition_date, r.road_condition_comment,
                         -- User
                         cm.first_name AS cm_first_name, cm.last_name AS cm_last_name,
-                        r.date_sks_planned, r.sks_no, r.geom,
+                        r.date_sks_planned, r.sks_no, r.sks_history::text AS sks_history, r.geom,
                         appr.uuid as uuid_approvals, appr.uuid_roadwork_need, appr.uuid_roadwork_activity,
                         appr.approval_required,
                         appr.strg_approval_required, appr.bafu_approval_required, appr.lsv_approval_required,
@@ -112,8 +115,8 @@ namespace roadwork_portal_service.Controllers
                     LEFT JOIN ""wtb_ssp_users"" pm ON r.projectmanager = pm.uuid
                     LEFT JOIN (
                         SELECT ar.uuid_roadwork_activity,
-                            STRING_AGG(DISTINCT NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''),
-                                ' | ' ORDER BY NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), '')) AS realization_lead_name
+                            STRING_AGG(DISTINCT COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''), NULLIF(BTRIM(ar.person_name), '')),
+                                ' | ' ORDER BY COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', usr.first_name, usr.last_name)), ''), NULLIF(BTRIM(ar.person_name), ''))) AS realization_lead_name
                         FROM ""wtb_ssp_activity_responsibilities"" ar
                         LEFT JOIN ""wtb_ssp_users"" usr ON usr.uuid = ar.uuid_user
                         WHERE ar.responsibility_type = 'ProjectLead'
@@ -141,11 +144,12 @@ namespace roadwork_portal_service.Controllers
                     if (User.IsInRole("administrator") || User.IsInRole("territorymanager"))
                         extra += @", (SELECT ARRAY_AGG(DISTINCT entry ORDER BY entry) FROM (
                             SELECT NULLIF(CONCAT_WS(' / ', NULLIF(CASE WHEN ar.responsibility_type = 'ProjectLead' THEN 'Lead Realisierung' ELSE COALESCE(NULLIF(ar.phase::text, ''), 'Phasenverantwortung') END, ''),
-                                NULLIF(o.abbreviation, ''), NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '')), '') AS entry
+                                NULLIF(o.abbreviation, ''), COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), NULLIF(BTRIM(ar.person_name), ''))), '') AS entry
                             FROM ""wtb_ssp_activity_responsibilities"" ar
                             LEFT JOIN ""wtb_ssp_organisationalunits"" o ON o.uuid = ar.uuid_organisationalunit
                             LEFT JOIN ""wtb_ssp_users"" u ON u.uuid = ar.uuid_user
-                            WHERE ar.uuid_roadwork_activity = r.uuid AND (o.uuid IS NOT NULL OR u.uuid IS NOT NULL)
+                            WHERE ar.uuid_roadwork_activity = r.uuid
+                              AND (o.uuid IS NOT NULL OR u.uuid IS NOT NULL OR NULLIF(BTRIM(ar.person_name), '') IS NOT NULL)
                         ) entries WHERE entry IS NOT NULL) AS analysis_responsibilities";
                     selectComm.CommandText = selectComm.CommandText.Replace(@"FROM ""wtb_ssp_roadworkactivities"" r", extra + @" FROM ""wtb_ssp_roadworkactivities"" r");
                 }
@@ -328,6 +332,8 @@ namespace roadwork_portal_service.Controllers
                         projectFeatureFromDb.properties.sksNo = reader.IsDBNull(reader.GetOrdinal("sks_no"))
                             ? (long?)null
                             : reader.GetInt64(reader.GetOrdinal("sks_no"));                         
+                        projectFeatureFromDb.properties.sksHistory = System.Text.Json.JsonSerializer.Deserialize<SksHistoryEntry[]>(
+                            reader.GetString(reader.GetOrdinal("sks_history"))) ?? Array.Empty<SksHistoryEntry>();
                         projectFeatureFromDb.properties.dateKap = reader.IsDBNull(reader.GetOrdinal("date_kap"))
                             ? null
                             : reader.GetDateTime(reader.GetOrdinal("date_kap"));
@@ -476,13 +482,11 @@ namespace roadwork_portal_service.Controllers
                         if (!reader.IsDBNull(reader.GetOrdinal("url")))
                             projectFeatureFromDb.properties.url = reader.GetString(reader.GetOrdinal("url"));
 
-                        /*  intentionally mirrors original logic, assigning both properties from "study_approved" */
-                        if (!reader.IsDBNull(reader.GetOrdinal("project_study_approved")))
-                            projectFeatureFromDb.properties.projectStudyApproved =
-                                reader.GetDateTime(reader.GetOrdinal("study_approved"));
-                        if (!reader.IsDBNull(reader.GetOrdinal("study_approved")))
-                            projectFeatureFromDb.properties.studyApproved =
-                                reader.GetDateTime(reader.GetOrdinal("study_approved"));
+                        // Both approval dates are optional in the imported portfolio.
+                        projectFeatureFromDb.properties.projectStudyApproved =
+                            reader.GetNullableDateTime("project_study_approved");
+                        projectFeatureFromDb.properties.studyApproved =
+                            reader.GetNullableDateTime("study_approved");
 
                         projectFeatureFromDb.properties.dateSksReal = reader.IsDBNull(reader.GetOrdinal("date_sks_real"))
                             ? null
@@ -1215,7 +1219,7 @@ namespace roadwork_portal_service.Controllers
 
                     NpgsqlCommand selectStatusComm = pgConn.CreateCommand();
                     selectStatusComm.CommandText = @"SELECT status, project_study_approved,
-                                                        study_approved, private, status_before_suspended
+                                                        study_approved, private, status_before_suspended, sks_no, date_sks_planned, date_sks_real, roadworkactivity_no, is_minor_work, sks_history::text
                                                         FROM ""wtb_ssp_roadworkactivities""
                                                         WHERE uuid=@uuid
                                                         FOR UPDATE";
@@ -1226,6 +1230,12 @@ namespace roadwork_portal_service.Controllers
                     DateTime? studyApprovedInDb = null;
                     bool isPrivateInDb = false;
                     string? statusBeforeSuspendedInDb = null;
+                    long? previousSksNo = null;
+                    DateTime? previousSksPlanned = null;
+                    DateTime? previousSksReal = null;
+                    string? previousBvNo = null;
+                    bool previousMinorWork = false;
+                    SksHistoryEntry[] previousSksHistory = Array.Empty<SksHistoryEntry>();
                     using (NpgsqlDataReader reader = selectStatusComm.ExecuteReader())
                     {
                         if (reader.Read())
@@ -1235,7 +1245,64 @@ namespace roadwork_portal_service.Controllers
                             studyApprovedInDb = reader.IsDBNull(2) ? null : reader.GetDateTime(2);
                             isPrivateInDb = reader.IsDBNull(3) ? false : reader.GetBoolean(3);
                             statusBeforeSuspendedInDb = reader.IsDBNull(4) ? null : reader.GetString(4);
+                            previousSksNo = reader.IsDBNull(5) ? null : reader.GetInt64(5);
+                            previousSksPlanned = reader.IsDBNull(6) ? null : reader.GetDateTime(6);
+                            previousSksReal = reader.IsDBNull(7) ? null : reader.GetDateTime(7);
+                            previousBvNo = reader.IsDBNull(8) ? null : reader.GetString(8);
+                            previousMinorWork = !reader.IsDBNull(9) && reader.GetBoolean(9);
+                            previousSksHistory = System.Text.Json.JsonSerializer.Deserialize<SksHistoryEntry[]>(reader.GetString(10)) ?? Array.Empty<SksHistoryEntry>();
                         }
+                    }
+
+                    // Never accept history supplied by a client as authoritative.
+                    var properties = roadWorkActivityFeature.properties;
+                    properties.sksHistory = previousSksHistory;
+                    bool repeatSks = properties.repeatSksDate.HasValue;
+                    if (repeatSks)
+                    {
+                        var nextDate = DateTime.SpecifyKind(properties.repeatSksDate!.Value.Date, DateTimeKind.Unspecified);
+                        var previousDates = new List<DateTime>();
+                        if (previousSksReal.HasValue) previousDates.Add(previousSksReal.Value.Date);
+                        if (previousSksPlanned.HasValue) previousDates.Add(previousSksPlanned.Value.Date);
+                        foreach (var entry in previousSksHistory)
+                            if (DateTime.TryParseExact(entry.date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.None, out var historyDate)) previousDates.Add(historyDate.Date);
+                        bool hasCurrentSession = previousSksNo.HasValue && previousSksNo.Value > 0 &&
+                            (previousSksReal.HasValue || previousSksPlanned.HasValue);
+                        if (previousMinorWork || properties.isMinorWork == true || string.IsNullOrWhiteSpace(previousBvNo) ||
+                            (!hasCurrentSession && previousSksHistory.Length == 0) ||
+                            (previousSksReal.HasValue && (!previousSksNo.HasValue || previousSksNo.Value <= 0)) ||
+                            properties.sksNo != previousSksNo || properties.dateSksPlanned?.Date != previousSksPlanned?.Date ||
+                            properties.dateSksReal?.Date != previousSksReal?.Date || (previousDates.Count > 0 && nextDate <= previousDates.Max()) ||
+                            nextDate < DateTime.Today)
+                        {
+                            roadWorkActivityFeature.errorMessage = "Erneute Traktandierung nicht möglich. Bitte laden Sie das Bauvorhaben neu und prüfen Sie die bisherige SKS-Sitzung sowie den neuen Termin.";
+                            return Ok(roadWorkActivityFeature);
+                        }
+                        // Resolve the number from the configured date, never from the client.
+                        using var nextSksCommand = pgConn.CreateCommand();
+                        nextSksCommand.CommandText = @"SELECT DISTINCT sks_no FROM wtb_ssp_config_dates
+                            WHERE date_type='SKS' AND planneddate::date=@date AND sks_no IS NOT NULL AND sks_no>0";
+                        nextSksCommand.Parameters.AddWithValue("date", NpgsqlTypes.NpgsqlDbType.Date, nextDate);
+                        var nextNumbers = new List<long>();
+                        using (var reader = nextSksCommand.ExecuteReader())
+                            while (reader.Read()) nextNumbers.Add(reader.GetInt64(0));
+                        if (nextNumbers.Count != 1 || previousSksHistory.Any(x => x.number == nextNumbers[0] && x.date == nextDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)))
+                        {
+                            roadWorkActivityFeature.errorMessage = "Der neue SKS-Termin ist nicht eindeutig konfiguriert.";
+                            return Ok(roadWorkActivityFeature);
+                        }
+                        // Only confirmed meetings belong to the historical record.
+                        if (previousSksReal.HasValue && previousSksNo.HasValue)
+                        {
+                            string oldDate = previousSksReal.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                            if (!previousSksHistory.Any(x => x.number == previousSksNo.Value && x.date == oldDate))
+                                properties.sksHistory = previousSksHistory.Append(new SksHistoryEntry { number = previousSksNo.Value, date = oldDate }).ToArray();
+                        }
+                        properties.roadWorkActivityNo = previousBvNo;
+                        properties.sksNo = nextNumbers[0];
+                        properties.dateSksPlanned = nextDate;
+                        properties.dateSksReal = null;
                     }
 
                     bool firstTimePublished = false;
@@ -1766,6 +1833,24 @@ namespace roadwork_portal_service.Controllers
                     }
 
                     updateComm.ExecuteNonQuery();
+                    if (repeatSks)
+                    {
+                        using var historyCommand = pgConn.CreateCommand();
+                        historyCommand.CommandText = @"UPDATE wtb_ssp_roadworkactivities SET sks_history=CAST(@history AS jsonb) WHERE uuid=@uuid";
+                        historyCommand.Parameters.AddWithValue("history", System.Text.Json.JsonSerializer.Serialize(roadWorkActivityFeature.properties.sksHistory));
+                        historyCommand.Parameters.AddWithValue("uuid", new Guid(roadWorkActivityFeature.properties.uuid));
+                        historyCommand.ExecuteNonQuery();
+                        roadWorkActivityFeature.properties.repeatSksDate = null;
+                        using var auditCommand = pgConn.CreateCommand();
+                        auditCommand.CommandText = @"INSERT INTO wtb_ssp_activities_history (uuid, uuid_roadwork_activity, changedate, who, what)
+                            VALUES (@id, @activity, @changedate, @who, @what)";
+                        auditCommand.Parameters.AddWithValue("id", Guid.NewGuid());
+                        auditCommand.Parameters.AddWithValue("activity", new Guid(roadWorkActivityFeature.properties.uuid));
+                        auditCommand.Parameters.AddWithValue("changedate", DateTime.Now);
+                        auditCommand.Parameters.AddWithValue("who", userFromDb.firstName + " " + userFromDb.lastName);
+                        auditCommand.Parameters.AddWithValue("what", $"Erneut traktandiert: SKS {previousSksNo} ({(previousSksReal ?? previousSksPlanned):dd.MM.yyyy}) -> SKS {properties.sksNo} ({properties.dateSksPlanned:dd.MM.yyyy}). BV-Nr. unverändert.");
+                        auditCommand.ExecuteNonQuery();
+                    }
 
                     // Insert additional parameters
                     RoadWorkApprovals roadWorkApprovals = roadWorkActivityFeature.properties.approvals;

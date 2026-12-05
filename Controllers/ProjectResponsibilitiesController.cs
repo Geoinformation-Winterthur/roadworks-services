@@ -109,6 +109,12 @@ namespace roadwork_portal_service.Controllers
             // Set new uid
             activityResponsibilityFeature.properties.uuid = Guid.NewGuid().ToString();
 
+            // A selected account replaces a free-text assignment.
+            if (!string.IsNullOrEmpty(activityResponsibilityFeature.properties.uuidUser))
+            {
+                activityResponsibilityFeature.properties.personName = null;
+            }
+
             // Phase must be empty for type ProjectLead
             if (activityResponsibilityFeature.properties.responsibilityType == ResponsibilityType.ProjectLead)
             {
@@ -174,8 +180,21 @@ namespace roadwork_portal_service.Controllers
             }
 
             // Update the feature
+            var userChanged = !string.Equals(activityResponsibilityFromDb.properties.uuidUser,
+                activityResponsibilityFeature.properties.uuidUser, StringComparison.OrdinalIgnoreCase);
             activityResponsibilityFromDb.properties.uuidOrganisationalUnit = activityResponsibilityFeature.properties.uuidOrganisationalUnit;
             activityResponsibilityFromDb.properties.uuidUser = activityResponsibilityFeature.properties.uuidUser;
+
+            if (userChanged && !string.IsNullOrEmpty(activityResponsibilityFeature.properties.uuidUser))
+            {
+                activityResponsibilityFromDb.properties.personName = null;
+            }
+            else if (activityResponsibilityFeature.properties.personName != null)
+            {
+                // Older clients omit this property; preserve the existing historical name in that case.
+                // An explicit empty string from a current client clears the name.
+                activityResponsibilityFromDb.properties.personName = activityResponsibilityFeature.properties.personName;
+            }
 
             // responsibilityType may not be changed!
             if (activityResponsibilityFromDb.properties.responsibilityType == activityResponsibilityFeature.properties.responsibilityType)

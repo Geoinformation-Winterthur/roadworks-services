@@ -33,6 +33,7 @@ namespace roadwork_portal_service.Controllers
         {
             try
             {
+                Response.Headers["X-WiKIS-API-Version"] = "14";
                 var sessions = await GetSessionsFromDbAsync();
                 return Ok(sessions);
             }
@@ -289,8 +290,8 @@ namespace roadwork_portal_service.Controllers
                        misc_items,
                        present_user_ids,
                        distribution_user_ids,
-                       report_type,
-                       date_type,
+                       report_type::text AS report_type,
+                       date_type::text AS date_type,
                        location,
                        time_window,
                        chairperson,
