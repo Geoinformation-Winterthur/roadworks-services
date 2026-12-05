@@ -33,7 +33,7 @@ namespace roadwork_portal_service.Controllers
         {
             try
             {
-                Response.Headers["X-WiKIS-API-Version"] = "14";
+                Response.Headers["X-WiKIS-API-Version"] = "15";
                 var sessions = await GetSessionsFromDbAsync();
                 return Ok(sessions);
             }
@@ -297,7 +297,7 @@ namespace roadwork_portal_service.Controllers
                        chairperson,
                        minute_taker
                 FROM   wtb_ssp_config_dates
-                ORDER  BY planneddate DESC;";
+                ORDER  BY planneddate DESC NULLS LAST, sks_no DESC NULLS LAST;";
 
             var result = new List<SessionDto>();
 
@@ -323,11 +323,9 @@ namespace roadwork_portal_service.Controllers
                 const int iChairperson = 11;
                 const int iMinuteTaker = 12;
 
-                if (reader.IsDBNull(iPlannedDate)) continue;
-
                 var dto = new SessionDto
                 {
-                    plannedDate = reader.GetDateTime(iPlannedDate),
+                    plannedDate = reader.IsDBNull(iPlannedDate) ? null : reader.GetDateTime(iPlannedDate),
                     sksNo = reader.IsDBNull(iSksNo) ? 0L : reader.GetInt64(iSksNo),
                     acceptance1 = reader.IsDBNull(iAcceptance1) ? "-" : reader.GetString(iAcceptance1),
                     attachments = reader.IsDBNull(iAttachments) ? "-" : reader.GetString(iAttachments),

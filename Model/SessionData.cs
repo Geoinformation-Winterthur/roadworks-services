@@ -2,7 +2,7 @@ namespace roadwork_portal_service.Model
 {
     public class SessionDto
     {
-        public DateTime plannedDate { get; set; }
+        public DateTime? plannedDate { get; set; }
         public long sksNo { get; set; }
         public string reportType { get; set; } = "";
         public string dateType { get; set; } = "";
