@@ -432,7 +432,7 @@ namespace roadwork_portal_service.Controllers
                             r.session_comment_3,
                             r.sks_no, r.sks_history::text AS sks_history,
                             r.aggloprogram_link,
-                            r.aggloprogram_generation,
+                            r.aggloprogram_generation_text AS aggloprogram_generation,
                             r.aggloprogram_measure_number,
                             r.aggloprogram_are_code,
                             r.aggloprogram_are_description,
@@ -776,7 +776,7 @@ namespace roadwork_portal_service.Controllers
                         AppendText(sb, reader, "session_comment_3");
                         AppendInt(sb, reader, "sks_no");
                         AppendText(sb, reader, "aggloprogram_link");
-                        AppendInt(sb, reader, "aggloprogram_generation");
+                        AppendText(sb, reader, "aggloprogram_generation");
                         AppendText(sb, reader, "aggloprogram_measure_number");
                         AppendText(sb, reader, "aggloprogram_are_code");
                         AppendText(sb, reader, "aggloprogram_are_description");

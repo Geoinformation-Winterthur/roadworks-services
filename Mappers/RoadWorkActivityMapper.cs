@@ -1,4 +1,4 @@
-﻿using Npgsql;
+using Npgsql;
 using roadwork_portal_service.Extensions;
 using roadwork_portal_service.Helper;
 using roadwork_portal_service.Model;
@@ -37,7 +37,7 @@ namespace roadwork_portal_service.Mappers
             // Aggloprogramm
             roadWorkActivityProperties.partOfAggloprogram = reader.GetBooleanOrFalse("part_of_aggloprogram");
             roadWorkActivityProperties.aggloprogramLink = reader.GetStringOrEmpty("aggloprogram_link");
-            roadWorkActivityProperties.aggloprogramGeneration = reader.GetNullableInt("aggloprogram_generation");
+            roadWorkActivityProperties.aggloprogramGeneration = reader.GetStringOrEmpty("aggloprogram_generation");
             roadWorkActivityProperties.aggloprogramMeasureNumber = reader.GetStringOrEmpty("aggloprogram_measure_number");
             roadWorkActivityProperties.aggloprogramAreCode = reader.GetStringOrEmpty("aggloprogram_are_code");
             roadWorkActivityProperties.aggloprogramAreDescription = reader.GetStringOrEmpty("aggloprogram_are_description");

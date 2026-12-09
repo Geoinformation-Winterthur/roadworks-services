@@ -144,7 +144,7 @@ public class RoadWorkActivityProperties
     // Aggloprogramm (#617, 2026.4)
     public bool? partOfAggloprogram { get; set; } = false;
     public string aggloprogramLink { get; set; } = "";
-    public int? aggloprogramGeneration { get; set; }
+    public string? aggloprogramGeneration { get; set; }
     public string? aggloprogramMeasureNumber { get; set; } = "";
     public string? aggloprogramAreCode { get; set; } = "";
     public string? aggloprogramAreDescription { get; set; } = "";

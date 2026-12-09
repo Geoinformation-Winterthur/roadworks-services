@@ -66,7 +66,7 @@ namespace roadwork_portal_service.Controllers
                         r.costs_last_modified, r.costs_last_modified_by,
                         r.planned_tasks, r.constraints_dependencies, r.acquisition_planned,
                         -- Aggloprogramm
-                        r.part_of_aggloprogram, r.aggloprogram_link, r.aggloprogram_generation, r.aggloprogram_measure_number, r.aggloprogram_are_code,
+                        r.part_of_aggloprogram, r.aggloprogram_link, r.aggloprogram_generation_text AS aggloprogram_generation, r.aggloprogram_measure_number, r.aggloprogram_are_code,
                         r.aggloprogram_are_description, r.aggloprogram_due_date, r.aggloprogram_cost_total,
                         r.aggloprogram_cost_canton, r.aggloprogram_comment,
                         -- Prestudy
@@ -789,7 +789,7 @@ namespace roadwork_portal_service.Controllers
                                     url, oks_active, oks_active_last_modified,strabako_no, date_sks_planned, sks_no, geom,
                                     planned_tasks, constraints_dependencies, acquisition_planned,
                                     -- Aggloprogramm
-                                    part_of_aggloprogram, aggloprogram_link, aggloprogram_generation, aggloprogram_measure_number, aggloprogram_are_code, aggloprogram_are_description, 
+                                    part_of_aggloprogram, aggloprogram_link, aggloprogram_generation_text, aggloprogram_measure_number, aggloprogram_are_code, aggloprogram_are_description, 
                                     aggloprogram_due_date, aggloprogram_cost_total, aggloprogram_cost_canton, aggloprogram_comment,
                                     -- Vorstudie
                                     prestudy, prestudy_sks, prestudy_duration, prestudy_contractor,
@@ -1205,15 +1205,15 @@ namespace roadwork_portal_service.Controllers
 
                     }
 
+                    // Keep the existing assigned-need validation as a non-blocking warning.
+                    // Imported activities can legitimately be edited without an assigned need.
+                    // Removing or reassigning the last need remains protected in RoadWorkNeedController.
                     if (!(bool)roadWorkActivityFeature.properties.isPrivate)
                     {
                         int assignedNeedsCount = _countAssingedNeedsOfActivity(pgConn, roadWorkActivityFeature.properties.uuid);
                         if (assignedNeedsCount == 0)
                         {
-                            _logger.LogWarning("The roadwork activity does not relate to at least one roadwork need");
-                            roadWorkActivityFeature = new RoadWorkActivityFeature();
-                            roadWorkActivityFeature.errorMessage = "SSP-28";
-                            return Ok(roadWorkActivityFeature);
+                            _logger.LogWarning("Roadwork activity {ActivityUuid} has no assigned needs; saving the activity without blocking", roadWorkActivityFeature.properties.uuid);
                         }
                     }
 
@@ -1601,7 +1601,7 @@ namespace roadwork_portal_service.Controllers
                                     date_sks_planned=@date_sks_planned, sks_no=@sks_no,
                                     planned_tasks=@planned_tasks, constraints_dependencies=@constraints_dependencies, acquisition_planned=@acquisition_planned,
                                     -- Aggloprogramm
-                                    part_of_aggloprogram=@part_of_aggloprogram, aggloprogram_link=@aggloprogram_link, aggloprogram_generation=@aggloprogram_generation,
+                                    part_of_aggloprogram=@part_of_aggloprogram, aggloprogram_link=@aggloprogram_link, aggloprogram_generation_text=@aggloprogram_generation,
                                     aggloprogram_measure_number=@aggloprogram_measure_number,
                                     aggloprogram_are_code=@aggloprogram_are_code, aggloprogram_are_description=@aggloprogram_are_description, 
                                     aggloprogram_due_date=@aggloprogram_due_date, aggloprogram_cost_total=@aggloprogram_cost_total,
