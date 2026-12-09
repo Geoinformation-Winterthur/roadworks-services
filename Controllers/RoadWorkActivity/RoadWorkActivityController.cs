@@ -1267,13 +1267,19 @@ namespace roadwork_portal_service.Controllers
                         foreach (var entry in previousSksHistory)
                             if (DateTime.TryParseExact(entry.date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
                                 System.Globalization.DateTimeStyles.None, out var historyDate)) previousDates.Add(historyDate.Date);
+                        // The previous SKS can be approved while scheduling the next SKS.
+                        // Only the already assigned session may be approved in the same request.
+                        bool approvesPreviousSession = !previousSksReal.HasValue && previousSksPlanned.HasValue &&
+                            properties.dateSksReal.HasValue &&
+                            properties.dateSksReal.Value.Date == previousSksPlanned.Value.Date;
                         bool hasCurrentSession = previousSksNo.HasValue && previousSksNo.Value > 0 &&
                             (previousSksReal.HasValue || previousSksPlanned.HasValue);
                         if (previousMinorWork || properties.isMinorWork == true || string.IsNullOrWhiteSpace(previousBvNo) ||
                             (!hasCurrentSession && previousSksHistory.Length == 0) ||
                             (previousSksReal.HasValue && (!previousSksNo.HasValue || previousSksNo.Value <= 0)) ||
                             properties.sksNo != previousSksNo || properties.dateSksPlanned?.Date != previousSksPlanned?.Date ||
-                            properties.dateSksReal?.Date != previousSksReal?.Date || (previousDates.Count > 0 && nextDate <= previousDates.Max()) ||
+                            (!approvesPreviousSession && properties.dateSksReal?.Date != previousSksReal?.Date) ||
+                            (previousDates.Count > 0 && nextDate <= previousDates.Max()) ||
                             nextDate < DateTime.Today)
                         {
                             roadWorkActivityFeature.errorMessage = "Erneute Traktandierung nicht möglich. Bitte laden Sie das Bauvorhaben neu und prüfen Sie die bisherige SKS-Sitzung sowie den neuen Termin.";
@@ -1292,10 +1298,12 @@ namespace roadwork_portal_service.Controllers
                             roadWorkActivityFeature.errorMessage = "Der neue SKS-Termin ist nicht eindeutig konfiguriert.";
                             return Ok(roadWorkActivityFeature);
                         }
-                        // Only confirmed meetings belong to the historical record.
-                        if (previousSksReal.HasValue && previousSksNo.HasValue)
+                        // Preserve a confirmed previous meeting before assigning the new SKS.
+                        DateTime? confirmedPreviousSks = previousSksReal ??
+                            (approvesPreviousSession ? previousSksPlanned : null);
+                        if (confirmedPreviousSks.HasValue && previousSksNo.HasValue)
                         {
-                            string oldDate = previousSksReal.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                            string oldDate = confirmedPreviousSks.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                             if (!previousSksHistory.Any(x => x.number == previousSksNo.Value && x.date == oldDate))
                                 properties.sksHistory = previousSksHistory.Append(new SksHistoryEntry { number = previousSksNo.Value, date = oldDate }).ToArray();
                         }

@@ -59,19 +59,32 @@ public class AppConfigController : ControllerBase
             return Ok(errorResult);
         }
 
+        // SKS and KMS sessions contain persistent business data and stable session numbers.
+        // The legacy configuration endpoint must never replace them from a date-only array.
+        // Use the dedicated Session endpoints to create or update these sessions.
+        if (configData.plannedDatesSks != null || configData.plannedDatesKms != null)
+        {
+            _logger.LogWarning("Rejected legacy SKS/KMS date replacement via AppConfig PUT.");
+            return Conflict(new ProblemDetails
+            {
+                Title = "SKS/KMS sessions cannot be replaced via configuration.",
+                Detail = "Save configuration without plannedDatesSks and plannedDatesKms (set both to null). Manage sessions using the Session endpoints.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
         try
         {
             using (NpgsqlConnection pgConn = new NpgsqlConnection(AppConfig.connectionString))
             {
                 pgConn.Open();
+                using NpgsqlTransaction trans = pgConn.BeginTransaction();
                 NpgsqlCommand updateComm = pgConn.CreateCommand();
                 updateComm.CommandText = @"UPDATE ""wtb_ssp_configuration"" SET
                         min_area_size=@min_area_size, max_area_size=@max_area_size";
                 updateComm.Parameters.AddWithValue("min_area_size", configData.minAreaSize);
                 updateComm.Parameters.AddWithValue("max_area_size", configData.maxAreaSize);
                 updateComm.ExecuteNonQuery();
-
-                using NpgsqlTransaction trans = pgConn.BeginTransaction();
 
                 /*NpgsqlCommand deleteDatesComm = pgConn.CreateCommand();
                 deleteDatesComm.CommandText = @"DELETE FROM ""wtb_ssp_config_dates"" WHERE
@@ -81,93 +94,36 @@ public class AppConfigController : ControllerBase
                 DateTime today = DateTime.Today;
                 DateTime todayDateOnly = new DateTime(today.Year, today.Month, today.Day, 0,0,0);
 
-                // Avoid deleting future SKS dates when not intended 
-                if (configData.plannedDatesSks != null)
-                {
-                    NpgsqlCommand deleteDatesComm = pgConn.CreateCommand();
-                    deleteDatesComm.CommandText = @"DELETE FROM ""wtb_ssp_config_dates"" WHERE
-                        planneddate::timestamp >= CURRENT_DATE and date_type='SKS'";
-                    deleteDatesComm.ExecuteNonQuery();
+                // SKS/KMS date replacement is intentionally disabled above.
+                // Session details and references must remain intact.
 
-                    foreach (DateTime? plannedDateSks in configData.plannedDatesSks)
+                // Keep KAP/OKS dates stable: insert additional dates without deleting existing ones.
+                // A missing existing date indicates a removal or reschedule request, which must be
+                // handled by a dedicated workflow rather than destructive list replacement.
+                if (!TryAppendConfigurationDates(pgConn, "KAP", configData.plannedDatesKap, todayDateOnly,
+                        out string? kapConflict))
+                {
+                    trans.Rollback();
+                    _logger.LogWarning("Rejected destructive KAP date replacement via AppConfig PUT.");
+                    return Conflict(new ProblemDetails
                     {
-                        if (plannedDateSks != null && plannedDateSks >= todayDateOnly)
-                        {
-                            NpgsqlCommand insertDatesComm = pgConn.CreateCommand();
-                            insertDatesComm.CommandText = @"INSERT INTO ""wtb_ssp_config_dates""
-                        (date_type, planneddate, sks_no)
-                        VALUES (@date_type, @planneddate, COALESCE((SELECT MAX(sks_no) FROM ""wtb_ssp_config_dates"" WHERE date_type='SKS'),0) +1)";
-                            insertDatesComm.Parameters.AddWithValue("date_type", "SKS");
-                            insertDatesComm.Parameters.AddWithValue("planneddate", plannedDateSks);
-                            insertDatesComm.ExecuteNonQuery();
-                        }
-                    }
+                        Title = "Existing KAP dates must be preserved.",
+                        Detail = kapConflict,
+                        Status = StatusCodes.Status409Conflict
+                    });
                 }
 
-                // Avoid deleting future KMS dates when not intended 
-                if (configData.plannedDatesKms != null)
+                if (!TryAppendConfigurationDates(pgConn, "OKS", configData.plannedDatesOks, todayDateOnly,
+                        out string? oksConflict))
                 {
-                    NpgsqlCommand deleteDatesComm = pgConn.CreateCommand();
-                    deleteDatesComm.CommandText = @"DELETE FROM ""wtb_ssp_config_dates"" WHERE
-                        planneddate::timestamp >= CURRENT_DATE and date_type='KMS'";
-                    deleteDatesComm.ExecuteNonQuery();
-                    foreach (DateTime? plannedDateKms in configData.plannedDatesKms)
+                    trans.Rollback();
+                    _logger.LogWarning("Rejected destructive OKS date replacement via AppConfig PUT.");
+                    return Conflict(new ProblemDetails
                     {
-                        if (plannedDateKms != null && plannedDateKms >= todayDateOnly)
-                        {
-                            NpgsqlCommand insertDatesComm = pgConn.CreateCommand();
-                            insertDatesComm.CommandText = @"INSERT INTO ""wtb_ssp_config_dates""
-                        (date_type, planneddate, sks_no)
-                        VALUES (@date_type, @planneddate, COALESCE((SELECT MAX(sks_no) FROM ""wtb_ssp_config_dates"" WHERE date_type='KMS'),0) +1)";
-                            insertDatesComm.Parameters.AddWithValue("date_type", "KMS");
-                            insertDatesComm.Parameters.AddWithValue("planneddate", plannedDateKms);
-                            insertDatesComm.ExecuteNonQuery();
-                        }
-                    }
-                }
-
-                // Avoid deleting future KAP dates when not intended 
-                if (configData.plannedDatesKap != null)
-                {
-                    NpgsqlCommand deleteDatesComm = pgConn.CreateCommand();
-                    deleteDatesComm.CommandText = @"DELETE FROM ""wtb_ssp_config_dates"" WHERE
-                        planneddate::timestamp >= CURRENT_DATE and date_type='KAP'";
-                    deleteDatesComm.ExecuteNonQuery();
-                    foreach (DateTime? plannedDateKap in configData.plannedDatesKap)
-                    {
-                        if (plannedDateKap != null && plannedDateKap >= todayDateOnly)
-                        {
-                            NpgsqlCommand insertDatesComm = pgConn.CreateCommand();
-                            insertDatesComm.CommandText = @"INSERT INTO ""wtb_ssp_config_dates""
-                        (date_type, planneddate)
-                        VALUES (@date_type, @planneddate)";
-                            insertDatesComm.Parameters.AddWithValue("date_type", "KAP");
-                            insertDatesComm.Parameters.AddWithValue("planneddate", plannedDateKap);
-                            insertDatesComm.ExecuteNonQuery();
-                        }
-                    }
-                }
-
-                // Avoid deleting future OKS dates when not intended 
-                if (configData.plannedDatesOks != null)
-                {
-                    NpgsqlCommand deleteDatesComm = pgConn.CreateCommand();
-                    deleteDatesComm.CommandText = @"DELETE FROM ""wtb_ssp_config_dates"" WHERE
-                        planneddate::timestamp >= CURRENT_DATE and date_type='OKS'";
-                    deleteDatesComm.ExecuteNonQuery();
-                    foreach (DateTime? plannedDateOks in configData.plannedDatesOks)
-                    {
-                        if (plannedDateOks != null && plannedDateOks >= todayDateOnly)
-                        {
-                            NpgsqlCommand insertDatesComm = pgConn.CreateCommand();
-                            insertDatesComm.CommandText = @"INSERT INTO ""wtb_ssp_config_dates""
-                        (date_type, planneddate)
-                        VALUES (@date_type, @planneddate)";
-                            insertDatesComm.Parameters.AddWithValue("date_type", "OKS");
-                            insertDatesComm.Parameters.AddWithValue("planneddate", plannedDateOks);
-                            insertDatesComm.ExecuteNonQuery();
-                        }
-                    }
+                        Title = "Existing OKS dates must be preserved.",
+                        Detail = oksConflict,
+                        Status = StatusCodes.Status409Conflict
+                    });
                 }
 
                 trans.Commit();
@@ -183,6 +139,56 @@ public class AppConfigController : ControllerBase
             return Ok(errorResult);
         }
 
+    }
+
+    // Append-only calendar update for legacy KAP/OKS configuration date fields.
+    // Existing future dates are never deleted or changed by this endpoint.
+    private static bool TryAppendConfigurationDates(NpgsqlConnection pgConn, string dateType,
+        DateTime?[]? requestedDates, DateTime today, out string? conflictMessage)
+    {
+        conflictMessage = null;
+        if (requestedDates == null)
+            return true;
+
+        HashSet<DateTime> requestedDays = requestedDates
+            .Where(date => date.HasValue && date.Value.Date >= today)
+            .Select(date => date!.Value.Date)
+            .ToHashSet();
+
+        HashSet<DateTime> existingDays = new HashSet<DateTime>();
+        using (NpgsqlCommand selectComm = pgConn.CreateCommand())
+        {
+            selectComm.CommandText = @"SELECT planneddate::date
+                FROM ""wtb_ssp_config_dates""
+                WHERE date_type = @date_type AND planneddate::timestamp >= CURRENT_DATE";
+            selectComm.Parameters.AddWithValue("date_type", dateType);
+            using NpgsqlDataReader reader = selectComm.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!reader.IsDBNull(0))
+                    existingDays.Add(reader.GetDateTime(0).Date);
+            }
+        }
+
+        List<DateTime> missingDays = existingDays.Except(requestedDays).OrderBy(date => date).ToList();
+        if (missingDays.Count != 0)
+        {
+            conflictMessage = $"The {dateType} update would remove or reschedule existing date(s): "
+                + string.Join(", ", missingDays.Select(date => date.ToString("yyyy-MM-dd")))
+                + ". No dates were changed. Use a dedicated workflow to modify existing dates.";
+            return false;
+        }
+
+        foreach (DateTime newDay in requestedDays.Except(existingDays).OrderBy(date => date))
+        {
+            using NpgsqlCommand insertComm = pgConn.CreateCommand();
+            insertComm.CommandText = @"INSERT INTO ""wtb_ssp_config_dates""
+                (date_type, planneddate) VALUES (@date_type, @planneddate::date)";
+            insertComm.Parameters.AddWithValue("date_type", dateType);
+            insertComm.Parameters.AddWithValue("planneddate", newDay.ToString("yyyy-MM-dd"));
+            insertComm.ExecuteNonQuery();
+        }
+        return true;
     }
 
     public static ConfigurationData getConfigurationFromDb(bool pastDates)
