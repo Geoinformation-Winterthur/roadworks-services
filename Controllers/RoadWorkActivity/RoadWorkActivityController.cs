@@ -58,7 +58,7 @@ namespace roadwork_portal_service.Controllers
                         r.date_consult_start2, r.date_consult_end2, r.date_consult_close, r.date_report_start,
                         r.date_report_end, r.date_report_close, r.is_aggloprog, r.is_traffic_regulation_required, r.date_optimum,
                         r.url,
-                        r.project_study_approved, r.study_approved, r.date_sks_real,
+                        r.project_study_approved, r.date_prestudy_work_end, r.study_approved, r.date_sks_real,
                         r.date_kap_real, r.date_oks_real, r.date_gl_tba_real,
                         r.date_start_inconsult1, r.date_start_verified1, r.date_start_inconsult2, r.date_start_verified2, r.date_start_reporting,
                         r.date_start_suspended, r.status_before_suspended, r.comment_start_suspended,
@@ -485,6 +485,8 @@ namespace roadwork_portal_service.Controllers
                         // Both approval dates are optional in the imported portfolio.
                         projectFeatureFromDb.properties.projectStudyApproved =
                             reader.GetNullableDateTime("project_study_approved");
+                        projectFeatureFromDb.properties.datePrestudyWorkEnd =
+                            reader.GetNullableDateTime("date_prestudy_work_end");
                         projectFeatureFromDb.properties.studyApproved =
                             reader.GetNullableDateTime("study_approved");
 
@@ -1596,7 +1598,7 @@ namespace roadwork_portal_service.Controllers
                                     date_report_start=@date_report_start,
                                     date_report_end=@date_report_end, date_report_close=@date_report_close,
                                     is_aggloprog=@is_aggloprog, is_traffic_regulation_required=@is_traffic_regulation_required,
-                                    project_study_approved=@project_study_approved, study_approved=@study_approved,
+                                    project_study_approved=@project_study_approved, date_prestudy_work_end=@date_prestudy_work_end, study_approved=@study_approved,
                                     oks_active=@oks_active, oks_active_last_modified=@oks_active_last_modified,strabako_no=@strabako_no,
                                     date_sks_planned=@date_sks_planned, sks_no=@sks_no,
                                     planned_tasks=@planned_tasks, constraints_dependencies=@constraints_dependencies, acquisition_planned=@acquisition_planned,
@@ -1781,6 +1783,7 @@ namespace roadwork_portal_service.Controllers
                     updateComm.Parameters.AddWithValue("date_study_start", roadWorkActivityFeature.properties.dateStudyStart != null ? roadWorkActivityFeature.properties.dateStudyStart : DBNull.Value);
                     updateComm.Parameters.AddWithValue("date_study_end", roadWorkActivityFeature.properties.dateStudyEnd != null ? roadWorkActivityFeature.properties.dateStudyEnd : DBNull.Value);
                     updateComm.Parameters.AddWithValue("project_study_approved", roadWorkActivityFeature.properties.projectStudyApproved != null ? roadWorkActivityFeature.properties.projectStudyApproved : DBNull.Value);
+                    updateComm.Parameters.AddWithValue("date_prestudy_work_end", roadWorkActivityFeature.properties.datePrestudyWorkEnd != null ? roadWorkActivityFeature.properties.datePrestudyWorkEnd : DBNull.Value);
                     updateComm.Parameters.AddWithValue("study_approved", roadWorkActivityFeature.properties.studyApproved != null ? roadWorkActivityFeature.properties.studyApproved : DBNull.Value);
                     // removed in #650
                     //updateComm.Parameters.AddWithValue("is_desire", roadWorkActivityFeature.properties.isDesire);

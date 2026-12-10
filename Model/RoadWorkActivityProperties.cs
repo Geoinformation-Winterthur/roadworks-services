@@ -77,7 +77,8 @@ public class RoadWorkActivityProperties
     public bool? isStudy { get; set; } = false;
     public DateTime? dateStudyStart { get; set; } // Modul Termine, Phase2: "Auftrag f�r Vorstudie erarbeiten"
     public DateTime? dateStudyEnd { get; set; } // Modul Termine, Phase2: "Genehmigter Auftrag Vorstudie (GL)"
-    public DateTime? projectStudyApproved { get; set; } // Modul Termine, Phase2: "Vorstudie erarbeiten"
+    public DateTime? projectStudyApproved { get; set; } // Modul Termine, Phase2: "Vorstudie erarbeiten (Start)"
+    public DateTime? datePrestudyWorkEnd { get; set; } // Modul Termine, Phase2: "Vorstudie erarbeiten (Ende)"
     public DateTime? studyApproved { get; set; } // Modul Termine, Phase2: "Genehmigte Vorstudie (GL)"
     //public bool? isDesire { get; set; } = false; // removed in #650
     //public DateTime? dateDesireStart { get; set; } // removed in #650
