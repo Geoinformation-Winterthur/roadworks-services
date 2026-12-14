@@ -55,7 +55,13 @@ namespace roadwork_portal_service.Mappers
             Guid? uuidRoadworkActivity = roadWorkApprovals.uuidRoadworkActivity?.ToNullableGuid();
             Guid? uuidRoadworkNeed = roadWorkApprovals.uuidRoadworkNeed?.ToNullableGuid();
 
-            var command = new NpgsqlCommand(@"
+            // Resolve conflicts by the owning entity rather than the approvals UUID.
+            // This preserves the existing record UUID even if a client sends a missing or stale one.
+            string conflictClause = uuidRoadworkActivity.HasValue
+                ? @"ON CONFLICT (uuid_roadwork_activity) WHERE uuid_roadwork_activity IS NOT NULL"
+                : @"ON CONFLICT (uuid_roadwork_need) WHERE uuid_roadwork_need IS NOT NULL";
+
+            var command = new NpgsqlCommand($@"
                 INSERT INTO wtb_ssp_roadwork_approvals (
                     uuid, uuid_roadwork_activity, uuid_roadwork_need,
                     approval_required,
@@ -70,23 +76,21 @@ namespace roadwork_portal_service.Mappers
                     @ssv_approval_required, @wwg_approval_required, @eri_approval_required,
                     @pbg_approval_required, @ebg_approval_required, @awel_approval_required,
                     @esti_approval_required, @other_approval_required, @other_approval_details)
-                ON CONFLICT (uuid)
+                {conflictClause}
                 DO UPDATE SET
-                    uuid_roadwork_activity = EXCLUDED.uuid_roadwork_activity, uuid_roadwork_need = EXCLUDED.uuid_roadwork_need,
-                    approval_required = EXCLUDED.approval_required, strg_approval_required = EXCLUDED.strg_approval_required, 
-                    bafu_approval_required = EXCLUDED.bafu_approval_required, lsv_approval_required = EXCLUDED.lsv_approval_required,
-                    ssv_approval_required = EXCLUDED.ssv_approval_required, wwg_approval_required = EXCLUDED.wwg_approval_required, 
-                    eri_approval_required = EXCLUDED.eri_approval_required, pbg_approval_required = EXCLUDED.pbg_approval_required, 
-                    ebg_approval_required = EXCLUDED.ebg_approval_required, awel_approval_required = EXCLUDED.awel_approval_required,
-                    esti_approval_required = EXCLUDED.esti_approval_required, other_approval_required = EXCLUDED.other_approval_required, 
+                    approval_required = EXCLUDED.approval_required,
+                    strg_approval_required = EXCLUDED.strg_approval_required,
+                    bafu_approval_required = EXCLUDED.bafu_approval_required,
+                    lsv_approval_required = EXCLUDED.lsv_approval_required,
+                    ssv_approval_required = EXCLUDED.ssv_approval_required,
+                    wwg_approval_required = EXCLUDED.wwg_approval_required,
+                    eri_approval_required = EXCLUDED.eri_approval_required,
+                    pbg_approval_required = EXCLUDED.pbg_approval_required,
+                    ebg_approval_required = EXCLUDED.ebg_approval_required,
+                    awel_approval_required = EXCLUDED.awel_approval_required,
+                    esti_approval_required = EXCLUDED.esti_approval_required,
+                    other_approval_required = EXCLUDED.other_approval_required,
                     other_approval_details = EXCLUDED.other_approval_details;",
-                /* RETURNING
-                    uuid, uuid_roadwork_activity, uuid_roadwork_need,
-                    approval_required,
-                    strg_approval_required, bafu_approval_required, lsv_approval_required,
-                    ssv_approval_required, wwg_approval_required, eri_approval_required,
-                    pbg_approval_required, ebg_approval_required, awel_approval_required,
-                    esti_approval_required, other_approval_required, other_approval_details;", */
                 connection);
 
             command.Parameters.AddWithValue("@uuid", uuid);
