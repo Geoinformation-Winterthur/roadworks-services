@@ -577,10 +577,11 @@ namespace roadwork_portal_service.Controllers
                 }
                 roadWorkNeedFeature.properties.description = roadWorkNeedFeature.properties.description.Trim();
 
-                if (roadWorkNeedFeature.properties.constructionDurationDays is null or < 0)
+                // Existing needs may still have no construction duration (legacy data).
+                // New needs continue to require a duration in RoadWorkNeedDAO.Insert.
+                if (roadWorkNeedFeature.properties.constructionDurationDays is < 0)
                 {
-                    _logger.LogWarning("The provided roadworkneed data has no valid constructionDurationDays (must be >= 0) attribute value." +
-                                " But constructionDurationDays is mandatory.");
+                    _logger.LogWarning("The provided roadworkneed data has a negative constructionDurationDays attribute value.");
                     roadWorkNeedFeature.errorMessage = "SSP-23";
                     return Ok(roadWorkNeedFeature);
                 }
@@ -866,7 +867,8 @@ namespace roadwork_portal_service.Controllers
                         updateComm.Parameters.AddWithValue("geom", roadWorkNeedPoly);
                         updateComm.Parameters.AddWithValue("note_of_area_man", roadWorkNeedFeature.properties.noteOfAreaManager);
 
-                        updateComm.Parameters.AddWithValue("@construction_duration_days", HelperFunctions.ToDbValue(roadWorkNeedFeature.properties.constructionDurationDays));
+                        updateComm.Parameters.AddWithValue("@construction_duration_days", NpgsqlTypes.NpgsqlDbType.Integer,
+                            HelperFunctions.ToDbValue(roadWorkNeedFeature.properties.constructionDurationDays));
                         updateComm.Parameters.AddWithValue("@acquisition_planned", HelperFunctions.ToDbValue(roadWorkNeedFeature.properties.acquisitionPlanned));
 
                         updateComm.Parameters.AddWithValue("is_minor_work", HelperFunctions.ToDbValue(roadWorkNeedFeature.properties.isMinorWork)); // minor work (Kleinmassnahmen)
@@ -886,7 +888,19 @@ namespace roadwork_portal_service.Controllers
                         updateComm.CommandText += " WHERE uuid=@uuid";
                         updateComm.Parameters.AddWithValue("uuid", new Guid(roadWorkNeedFeature.properties.uuid));
 
-                        updateComm.ExecuteNonQuery();
+                        // Allow NULL only if the stored value is still NULL. Check atomically
+                        // in the UPDATE so a stale request cannot clear a duration saved meanwhile.
+                        bool durationMissing = roadWorkNeedFeature.properties.constructionDurationDays is null;
+                        if (durationMissing)
+                            updateComm.CommandText += " AND construction_duration_days IS NULL";
+
+                        if (updateComm.ExecuteNonQuery() == 0 && durationMissing)
+                        {
+                            _logger.LogWarning("Cannot update roadwork need {Uuid} without constructionDurationDays: the need does not exist or a duration is already stored.",
+                                roadWorkNeedFeature.properties.uuid);
+                            roadWorkNeedFeature.errorMessage = "SSP-23";
+                            return Ok(roadWorkNeedFeature);
+                        }
 
                         NpgsqlCommand selectCommand = pgConn.CreateCommand();
                         selectCommand.CommandText = @"SELECT uuid_roadwork_activity
