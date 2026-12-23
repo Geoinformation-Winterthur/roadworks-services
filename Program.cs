@@ -3,6 +3,7 @@
 //      Copyright (c) Vermessungsamt Winterthur. All rights reserved.
 // </copyright>
 using roadwork_portal_service.Configuration;
+using roadwork_portal_service.Helper;
 using roadwork_portal_service.ElasticsearchLogger;
 using Serilog;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -12,6 +13,8 @@ using Npgsql;
 using Prometheus;
 using NetTopologySuite.IO.Converters;
 using Microsoft.OpenApi.Models;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 
 
 
@@ -77,6 +80,43 @@ try
         Console.WriteLine("I am configured to NOT use Elasticsearch logging.");
     }
 
+    var loginLimits = AppConfig.Configuration.GetSection("Security:LoginRateLimit")
+        .Get<LoginRateLimitSettings>() ?? new LoginRateLimitSettings();
+    loginLimits.Validate();
+    builder.Services.AddSingleton(loginLimits);
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddSingleton<LoginAttemptLimiter>();
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.AddPolicy(LoginRateLimitSettings.PolicyName, context =>
+        {
+            if (!loginLimits.Enabled) return RateLimitPartition.GetNoLimiter("disabled");
+            return RateLimitPartition.GetSlidingWindowLimiter(loginLimits.ClientKey(context), _ =>
+                new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = loginLimits.IpAttempts,
+                    Window = loginLimits.Window,
+                    SegmentsPerWindow = 10,
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
+        });
+        options.OnRejected = async (context, cancellationToken) =>
+        {
+            var http = context.HttpContext;
+            var services = http.RequestServices;
+            var wait = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retry)
+                ? retry : loginLimits.Window;
+            LoginRateLimitSettings.SetRetryAfter(http, wait);
+            services.GetRequiredService<LoginAttemptLimiter>().LogRejection("ip",
+                services.GetRequiredService<ILogger<LoginAttemptLimiter>>(),
+                services.GetRequiredService<IElasticsearchLogger>());
+            http.Response.ContentType = "text/plain; charset=utf-8";
+            await http.Response.WriteAsync(LoginRateLimitSettings.RejectedMessage, cancellationToken);
+        };
+    });
+
     builder.Services.AddControllers()
             .AddJsonOptions(options => {
                 options.JsonSerializerOptions.Converters.Add(new GeoJsonConverterFactory());
@@ -131,38 +171,55 @@ try
 
     app.UseSerilogRequestLogging();
 
-    // Configure the HTTP request pipeline.
-    if (app.Environment.IsDevelopment())
+    // Do not expose exception details, including when a deployed container reports Development.
+    app.UseExceptionHandler(errorApp =>
     {
-        app.UseDeveloperExceptionPage();
-    }
-    else
+        errorApp.Run(async context =>
+        {
+            await Results.Problem(
+                title: "Interner Serverfehler.",
+                statusCode: StatusCodes.Status500InternalServerError,
+                extensions: new Dictionary<string, object?> { ["traceId"] = context.TraceIdentifier }
+            ).ExecuteAsync(context);
+        });
+    });
+
+    // Keep the existing base-path behavior unchanged.
+    if (!app.Environment.IsDevelopment())
     {
         app.UsePathBase(serviceBasePath);
     }
 
-    app.UseSwagger(options =>
-    {
-        if (!app.Environment.IsDevelopment())
-        {
-            options.PreSerializeFilters.Add((doc, httpRequest) =>
-            {
-                doc.Servers = new List<OpenApiServer> {
-                    new OpenApiServer {
-                        Url = serviceDomain + serviceBasePath
-                        }
-                        };
+    var databaseHost = new NpgsqlConnectionStringBuilder(AppConfig.connectionString).Host;
+    var swaggerEnabled = SecurityHardening.EnableSwagger(
+        AppConfig.Configuration["Environment"], databaseHost, app.Environment.EnvironmentName,
+        AppConfig.Configuration.GetValue<bool?>("Security:EnableSwagger"));
 
-            });
-        }
-    });
-    app.UseSwaggerUI();
+    if (swaggerEnabled)
+    {
+        app.UseSwagger(options =>
+        {
+            if (!app.Environment.IsDevelopment())
+            {
+                options.PreSerializeFilters.Add((doc, httpRequest) =>
+                {
+                    doc.Servers = new List<OpenApiServer> {
+                        new OpenApiServer { Url = serviceDomain + serviceBasePath }
+                    };
+                });
+            }
+        });
+        app.UseSwaggerUI();
+    }
 
     // app.UseHttpsRedirection();
 
     app.UseRouting();
 
     app.UseCors(policyName);
+
+    // Apply the named limiter only to the password login endpoint, before model binding.
+    app.UseRateLimiter();
 
     app.UseAuthentication();
 

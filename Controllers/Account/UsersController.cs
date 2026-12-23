@@ -329,7 +329,7 @@ public class UsersController : ControllerBase
             User[]? usersInDb = usersInDbResult.Value;
             if (usersInDb == null || usersInDb.Length != 1 || usersInDb[0] == null)
             {
-                _logger.LogWarning("Updating user " + userToUpdate.uuid + " is not possible since user is not in the database.");
+                _logger.LogWarning("Updating user {UserId} is not possible since user is not in the database.", SecurityHardening.LogField(userToUpdate.uuid));
                 errorResult.errorMessage = "SSP-4";
                 return Ok(errorResult);
             }
@@ -504,7 +504,7 @@ public class UsersController : ControllerBase
         User[]? usersInDb = usersInDbResult.Value;
         if (usersInDb == null || usersInDb.Length != 1 || usersInDb[0] == null)
         {
-            _logger.LogWarning("User " + email + " cannot be deleted since this user is not in the database.");
+            _logger.LogWarning("User {MailAddress} cannot be deleted since this user is not in the database.", SecurityHardening.LogField(email));
             errorResult.errorMessage = "SSP-1";
             return Ok(errorResult);
         }

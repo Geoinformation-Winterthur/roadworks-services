@@ -4,6 +4,7 @@
 // </copyright>
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.IdentityModel.Tokens.Jwt;
@@ -22,15 +23,21 @@ public class LoginController : ControllerBase
 {
     private readonly ILogger<LoginController> _logger;
     private readonly IElasticsearchLogger _eslogger;
+    private readonly LoginAttemptLimiter _loginLimiter;
+    private const string InvalidCredentialsMessage = "No or bad login credentials provided.";
+
+    // Preserve the existing 400 status and generic message for every rejected credential set.
+    private IActionResult InvalidCredentials() => BadRequest(InvalidCredentialsMessage);
     public class EndSessionRequest
     {
         public string LogoutUser { get; set; }
     }
 
-    public LoginController(ILogger<LoginController> logger, IElasticsearchLogger eslogger)
+    public LoginController(ILogger<LoginController> logger, IElasticsearchLogger eslogger, LoginAttemptLimiter loginLimiter)
     {
         _logger = logger;
-        _eslogger = eslogger;        
+        _eslogger = eslogger;
+        _loginLimiter = loginLimiter;
     }
 
     /// <summary>
@@ -51,6 +58,8 @@ public class LoginController : ControllerBase
     /// <response code="400">If user data is missing</response>
     /// <response code="401">If user could not be authenticated</response>
     [HttpPost]
+    [EnableRateLimiting(LoginRateLimitSettings.PolicyName)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -60,7 +69,7 @@ public class LoginController : ControllerBase
         {
             // login data is missing something important, thus:
             _logger.LogWarning("No mail address provided in a login attempt.");
-            return BadRequest("No or bad login credentials provided.");
+            return InvalidCredentials();
         }
 
         receivedUser.mailAddress = receivedUser.mailAddress.ToLower().Trim();
@@ -69,26 +78,41 @@ public class LoginController : ControllerBase
         {
             // login data is missing something important, thus:
             _logger.LogWarning("No mail address provided in a login attempt.");
-            return BadRequest("No or bad login credentials provided.");
+            return InvalidCredentials();
         }
 
-        _logger.LogInformation("User " + receivedUser.mailAddress + " tries to log in.");
+        if (!_loginLimiter.TryBegin(receivedUser.mailAddress, out var attempt, out var retryAfter))
+        {
+            LoginRateLimitSettings.SetRetryAfter(HttpContext, retryAfter);
+            _loginLimiter.LogRejection("account", _logger, _eslogger);
+            return StatusCode(StatusCodes.Status429TooManyRequests, LoginRateLimitSettings.RejectedMessage);
+        }
+
+        using var loginAttempt = attempt;
+        IActionResult RejectCredentials()
+        {
+            loginAttempt?.MarkFailed();
+            return InvalidCredentials();
+        }
+
+        string logAddress = SecurityHardening.LogField(receivedUser.mailAddress);
+        _logger.LogInformation("User {MailAddress} tries to log in.", logAddress);
 
         if (receivedUser.passPhrase == null || receivedUser.passPhrase.Trim().Equals(""))
         {
             // login data is missing something important, thus:
-            _logger.LogWarning("Empty passphrase provided by user " + receivedUser.mailAddress + " in a login attempt.");
-            return BadRequest("No or bad login credentials provided.");
+            _logger.LogWarning("Empty passphrase provided by user {MailAddress} in a login attempt.", logAddress);
+            return RejectCredentials();
         }
 
         if (receivedUser.chosenRole == null || receivedUser.chosenRole.Trim().Equals(""))
         {
             // login data is missing something important, thus:
-            _logger.LogWarning("No chosen role provided by user " + receivedUser.mailAddress + " in a login attempt.");
-            return BadRequest("No or bad login credentials provided.");
+            _logger.LogWarning("No chosen role provided by user {MailAddress} in a login attempt.", logAddress);
+            return RejectCredentials();
         }
 
-        _logger.LogInformation("User " + receivedUser.mailAddress + " provided a non-empty password. Now trying to authenticate...");
+        _logger.LogInformation("User {MailAddress} tries password authentication.", logAddress);
 
         // get corresponding user from database:
         User userFromDb = LoginController._getUserFromDatabase(receivedUser.mailAddress, dryRun);
@@ -97,23 +121,23 @@ public class LoginController : ControllerBase
 
         if (userFromDb != null)
         {
-            _logger.LogInformation("User " + receivedUser.mailAddress + " was found in the database.");
+            _logger.LogInformation("User {MailAddress} was found in the database.", logAddress);
 
             if (!userFromDb.active)
             {
-                _logger.LogWarning("User " + receivedUser.mailAddress + " was inactivated for login but still tried to login.");
-                return BadRequest("No or bad login credentials provided.");
+                _logger.LogWarning("Inactive user {MailAddress} tried to log in.", logAddress);
+                return RejectCredentials();
             }
 
             if (!userFromDb.hasRole(receivedUser.chosenRole))
             {
-                _logger.LogWarning("User " + receivedUser.mailAddress + " has chosen a role that he is not assigned to, thus the login attempt is canceled.");
-                return BadRequest("No or bad login credentials provided.");
+                _logger.LogWarning("User {MailAddress} selected an unassigned role; login was canceled.", logAddress);
+                return RejectCredentials();
             }
 
-            if (userFromDb.lastLoginAttempt != null)
+            if (!_loginLimiter.Enabled && userFromDb.lastLoginAttempt != null)
             {
-                // prohibit brute force attack:
+                // Retain the legacy delay only if the new limiter is explicitly disabled.
                 DateTime currentDatabaseTime = (DateTime)userFromDb.databaseTime;
                 DateTime lastLoginAttemptTime = (DateTime)userFromDb.lastLoginAttempt;
                 double diffInSeconds = (currentDatabaseTime - lastLoginAttemptTime).TotalSeconds;
@@ -139,8 +163,7 @@ public class LoginController : ControllerBase
                     LoginController._updatePassphraseHash(
                         receivedUser.mailAddress, hashedPassphrase, dryRun);
                     _logger.LogInformation(
-                        "Password hash of user " + receivedUser.mailAddress +
-                        " was migrated to the current salt.");
+                        "Password hash of user {MailAddress} was migrated to the current salt.", logAddress);
                 }
             }
 
@@ -171,27 +194,26 @@ public class LoginController : ControllerBase
 
                 string securityTokenString = new JwtSecurityTokenHandler().WriteToken(securityToken);
 
-                _logger.LogInformation("User " + receivedUser.mailAddress + " has logged in.");
+                _logger.LogInformation("User {MailAddress} has logged in.", logAddress);
                 string safeUserOK = ExtractSafeUsername(receivedUser.mailAddress);
-                string safeRoleOK = receivedUser.chosenRole?.Replace("\n", "").Replace("\r", "").Trim();                
+                string safeRoleOK = SecurityHardening.LogField(receivedUser.chosenRole?.Trim());                
                 _eslogger.LogWarning($"Login_OK;{safeUserOK};{safeRoleOK}");
                 return Ok(new { securityTokenString });
             }
             else
             {
-                _logger.LogWarning("The provided credentials of user " + receivedUser.mailAddress +
-                        " did not match with the credentials in the database.");
+                _logger.LogWarning("The provided credentials of user {MailAddress} did not match.", logAddress);
             }
         }
         else
         {
-            _logger.LogWarning("User " + receivedUser.mailAddress + " could not be found in the database.");
+            _logger.LogWarning("User {MailAddress} could not be found in the database.", logAddress);
         }
-        _logger.LogWarning("User " + receivedUser.mailAddress + " is not authenticated.");
+        _logger.LogWarning("User {MailAddress} is not authenticated.", logAddress);
         string safeUser = ExtractSafeUsername(receivedUser.mailAddress);
-        string safeRole = receivedUser.chosenRole?.Replace("\n", "").Replace("\r", "").Trim();
+        string safeRole = SecurityHardening.LogField(receivedUser.chosenRole?.Trim());
         _eslogger.LogWarning($"Login_FAILED;{safeUser};{safeRole}");
-        return BadRequest("No or bad login credentials provided.");
+        return RejectCredentials();
     }
 
 
@@ -344,7 +366,7 @@ public class LoginController : ControllerBase
         if (string.IsNullOrWhiteSpace(email))
             return "";
 
-        var cleaned = email.Replace("\n", "").Replace("\r", "").Trim();
+        var cleaned = SecurityHardening.LogField(email.Trim());
         var atParts = cleaned.Split('@');
         if (atParts.Length == 0) return "";
 
@@ -353,7 +375,7 @@ public class LoginController : ControllerBase
         {
             var first = nameParts[0];
             var second = nameParts[1];
-            return first + second.Substring(0, Math.Min(2, second.Length));
+            return SecurityHardening.LogField(first + second.Substring(0, Math.Min(2, second.Length)));
         }
 
         return "Failed";

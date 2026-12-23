@@ -40,7 +40,7 @@ namespace roadwork_portal_service.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to load sessions.");
-                return Problem(title: "Failed to load sessions.", detail: ex.Message, statusCode: 500);
+                return Problem(title: "Failed to load sessions.", statusCode: 500);
             }
         }
 
@@ -76,7 +76,7 @@ namespace roadwork_portal_service.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to update user lists for session {SksNo}.", sksNo);
-                return Problem(title: "Failed to update user lists.", detail: ex.Message, statusCode: 500);
+                return Problem(title: "Failed to update user lists.", statusCode: 500);
             }
         }
 
@@ -153,7 +153,7 @@ namespace roadwork_portal_service.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to update session {SksNo}.", sksNo);
-                return Problem(title: "Failed to update session.", detail: ex.Message, statusCode: 500);
+                return Problem(title: "Failed to update session.", statusCode: 500);
             }
         }
 
@@ -276,7 +276,7 @@ namespace roadwork_portal_service.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to create session.");
-                return Problem(title: "Failed to create session.", detail: ex.Message, statusCode: 500);
+                return Problem(title: "Failed to create session.", statusCode: 500);
             }
         }
 
